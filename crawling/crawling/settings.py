@@ -18,6 +18,12 @@ ADDONS = {}
 # Crawl responsibly by identifying yourself (and your website) on the user-agent
 #USER_AGENT = "crawling (+http://www.yourdomain.com)"
 
+# Custom project settings (moved from spider)
+USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'
+
+# Concurrency
+CONCURRENT_REQUESTS = 8
+
 # Obey robots.txt rules
 ROBOTSTXT_OBEY = True
 
@@ -85,3 +91,29 @@ DOWNLOAD_DELAY = 1
 
 # Set settings whose default value is deprecated to a future-proof value
 FEED_EXPORT_ENCODING = "utf-8"
+
+# =============================================================================
+# Central spider configuration.
+
+# Edit the values below to control the spider's name, allowed domains, and start URLs
+# from one place. This file is imported by the spider so changes here affect the
+# crawler behavior project-wide.
+# =============================================================================
+
+# Default spider name (used by `scrapy crawl <name>`)
+SPIDER_NAME = 'site_crawler'
+
+# Allowed domains for the spider. Set to an empty list to allow any domain.
+ALLOWED_DOMAINS = ['bprnaribi.co.id']
+
+# Start URLs for the spider
+START_URLS = ['https://www.bprnaribi.co.id/']
+
+# Feed export settings
+FEEDS = {
+	'../output/data_web_naribi.jsonl': {
+		'format': 'jsonlines',
+		'encoding': 'utf8',
+		'overwrite': True,
+	}
+}
