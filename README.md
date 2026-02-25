@@ -20,7 +20,7 @@ one central place and run the crawler to write output into the `output` folder.
 2. Install dependencies (if needed):
 
 ```powershell
-pip install -r crawling/requirements.txt
+pip install -r requirements.txt
 ```
 
 3. Run the crawler (use the `SPIDER_NAME` from `crawling/spider_config.py`):
