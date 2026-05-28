@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Website Crawler UI</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+</head>
+<body>
+  <main class="page-shell">
+    <section class="hero-card">
+      <div>
+        <p class="eyebrow">Scrapy Web Crawler</p>
+        <h1>Website Crawler UI</h1>
+        <p class="hero-text">
+          Jalankan crawler dari browser, atur URL target, batasi jumlah halaman,
+          lalu preview dan download hasil crawl dalam format JSONL, JSON, CSV, atau TXT.
+        </p>
+      </div>
+      <div class="hero-badge">
+        <span>Output</span>
+        <strong id="heroFormatLabel">JSONL</strong>
+      </div>
+    </section>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        <div class="alerts">
+          {% for category, message in messages %}
+            <div class="alert alert-{{ category }}">{{ message }}</div>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% endwith %}
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <section class="layout-grid">
+      <form id="crawlerForm"
+            class="panel form-panel"
+            method="post"
+            action="{{ url_for('crawl') }}"
+            data-start-url="{{ url_for('crawl_start') }}"
+            data-cancel-url-template="{{ url_for('crawl_cancel', job_id='__JOB_ID__') }}">
+        <div class="panel-header">
+          <div>
+            <p class="eyebrow">Konfigurasi</p>
+            <h2>Mulai Crawling</h2>
+          </div>
+        </div>
+
+        <label class="field">
+          <span>Start URL</span>
+          <input type="url" name="start_url" value="{{ default_url }}" placeholder="https://example.com" required>
+        </label>
+
+        <label class="field">
+          <span>Allowed Domains</span>
+          <input type="text" name="allowed_domains" value="{{ default_domain }}" placeholder="example.com, sub.example.com">
+          <small>Pisahkan dengan koma. Kosongkan untuk mengikuti domain dari Start URL.</small>
+        </label>
+
+        <div class="two-columns">
+          <label class="field">
+            <span>Max Pages</span>
+            <input type="number" name="max_pages" value="50" min="1" max="1000" required>
+          </label>
+
+          <label class="field">
+            <span>Output Format</span>
+            <select id="outputFormat" name="output_format" required>
+              {% for value, label in output_formats.items() %}
+                <option value="{{ value }}" {% if value == default_output_format %}selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </label>
+        </div>
+
+        <label class="field">
+          <span>Output File</span>
+          <input id="outputName" type="text" name="output_name" value="crawler_output.jsonl" required>
+          <small>Ekstensi file akan mengikuti pilihan Output Format.</small>
+        </label>
+
+        <div class="button-row">
+          <button id="runButton" class="primary-button" type="submit">
+            <span class="button-spinner" aria-hidden="true"></span>
+            <span class="button-label">Jalankan Crawler</span>
+          </button>
+          <button id="cancelButton" class="danger-button" type="button" hidden>
+            <span class="button-spinner danger-spinner" aria-hidden="true"></span>
+            <span class="button-label">Cancel</span>
+          </button>
+        </div>
+      </form>
+
+      <section id="outputPanel" class="panel output-panel {% if running_job %}is-loading{% endif %}">
+        <div class="panel-header">
+          <div>
+            <p class="eyebrow">Riwayat</p>
+            <h2>File Output</h2>
+          </div>
+          <span id="outputCounter" class="counter">{{ outputs|length }} file</span>
+        </div>
+
+        <div id="outputLoading" class="output-loading" {% if not running_job %}hidden{% endif %}>
+          <span class="loader-dot"></span>
+          <div>
+            <strong>Crawler sedang berjalan</strong>
+            <p>File output dan preview akan bertambah otomatis. Gunakan tombol Cancel jika ingin menghentikan proses.</p>
+          </div>
+        </div>
+
+        <div id="outputList" class="output-list" {% if not outputs %}hidden{% endif %}>
+          {% for output in outputs %}
+            <a class="output-card {% if selected_file == output.name %}active{% endif %} {% if output.is_running %}running{% endif %}"
+               href="{{ url_for('index', file=output.name) }}"
+               data-file-name="{{ output.name }}">
+              <div>
+                <strong>{{ output.name }}</strong>
+                <span>{{ output.modified_at }}</span>
+              </div>
+              <div class="output-meta">
+                <span>{{ output.rows }} rows</span>
+                <span>{{ output.size_kb }} KB</span>
+                <span class="format-pill">{{ output.format }}</span>
+              </div>
+            </a>
+          {% endfor %}
+        </div>
+
+        <div id="outputEmpty" class="empty-state" {% if outputs %}hidden{% endif %}>
+          <strong>Belum ada output</strong>
+          <p>Jalankan crawler terlebih dahulu untuk melihat hasilnya di sini.</p>
+        </div>
+      </section>
+    </section>
+
+    <section id="previewPanel" class="panel preview-panel {% if running_job %}is-loading{% endif %}">
+      <div class="panel-header preview-header">
+        <div>
+          <p class="eyebrow">Preview</p>
+          <h2 id="previewTitle">{{ selected_file or 'Pilih file output' }}</h2>
+          <p id="previewStatus" class="preview-status">
+            {% if running_job %}
+              Crawler sedang berjalan... {{ preview_rows|length }} data tampil di preview.
+            {% elif selected_file %}
+              Menampilkan maksimal 100 data pertama dari file output.
+            {% else %}
+              Jalankan crawler atau pilih file output untuk melihat preview.
+            {% endif %}
+          </p>
+        </div>
+        <div id="previewActions" class="actions" {% if not selected_file %}hidden{% endif %}>
+          {% if selected_file %}
+            <a id="rawLink" class="secondary-button" href="{{ url_for('raw_output', filename=selected_file) }}" target="_blank">Lihat Raw</a>
+            <a id="downloadLink" class="primary-link" href="{{ url_for('download_output', filename=selected_file) }}">Download</a>
+          {% else %}
+            <a id="rawLink" class="secondary-button" href="#" target="_blank">Lihat Raw</a>
+            <a id="downloadLink" class="primary-link" href="#">Download</a>
+          {% endif %}
+        </div>
+      </div>
+
+      <div id="previewLoading" class="preview-loading" {% if not running_job %}hidden{% endif %}>
+        <span class="spinner"></span>
+        <span>Mengambil data crawler secara realtime...</span>
+      </div>
+
+      <div id="previewList" class="preview-list" {% if not preview_rows %}hidden{% endif %}>
+        {% for row in preview_rows %}
+          <article class="preview-card">
+            <a href="{{ row.url }}" target="_blank" rel="noreferrer">{{ row.url }}</a>
+            <p>{{ row.content }}</p>
+          </article>
+        {% endfor %}
+      </div>
+
+      <div id="previewEmpty" class="empty-state large" {% if preview_rows %}hidden{% endif %}>
+        <strong>Tidak ada data preview</strong>
+        <p>Preview akan muncul secara otomatis ketika crawler mulai mendapatkan halaman.</p>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const crawlerForm = document.getElementById('crawlerForm')
+    const runButton = document.getElementById('runButton')
+    const cancelButton = document.getElementById('cancelButton')
+    const outputFormat = document.getElementById('outputFormat')
+    const outputName = document.getElementById('outputName')
+    const heroFormatLabel = document.getElementById('heroFormatLabel')
+    const outputPanel = document.getElementById('outputPanel')
+    const outputLoading = document.getElementById('outputLoading')
+    const outputList = document.getElementById('outputList')
+    const outputEmpty = document.getElementById('outputEmpty')
+    const outputCounter = document.getElementById('outputCounter')
+    const previewPanel = document.getElementById('previewPanel')
+    const previewTitle = document.getElementById('previewTitle')
+    const previewStatus = document.getElementById('previewStatus')
+    const previewLoading = document.getElementById('previewLoading')
+    const previewList = document.getElementById('previewList')
+    const previewEmpty = document.getElementById('previewEmpty')
+    const previewActions = document.getElementById('previewActions')
+    const rawLink = document.getElementById('rawLink')
+    const downloadLink = document.getElementById('downloadLink')
+    const toast = document.getElementById('toast')
+
+    const supportedExtensions = ['jsonl', 'json', 'csv', 'txt']
+    let activeJobId = {{ (running_job.id if running_job else '')|tojson }}
+    let selectedFile = {{ (selected_file or '')|tojson }}
+    let pollTimer = null
+
+    function escapeHtml(value) {
+      return String(value ?? '')
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#039;')
+    }
+
+    function showToast(message, type = 'success') {
+      toast.textContent = message
+      toast.className = `toast show ${type}`
+      window.clearTimeout(showToast.timer)
+      showToast.timer = window.setTimeout(() => {
+        toast.className = 'toast'
+      }, 4200)
+    }
+
+    function setOutputExtension() {
+      const extension = outputFormat.value || 'jsonl'
+      const currentName = outputName.value.trim() || 'crawler_output'
+      const escaped = supportedExtensions.map((item) => item.replace('.', '\\.')).join('|')
+      const cleanName = currentName.replace(new RegExp(`\\.(${escaped})$`, 'i'), '') || 'crawler_output'
+      outputName.value = `${cleanName}.${extension}`
+      heroFormatLabel.textContent = extension.toUpperCase()
+    }
+
+    function setRunningState(isRunning, isCancelling = false) {
+      runButton.disabled = isRunning
+      runButton.classList.toggle('is-loading', isRunning)
+      outputPanel.classList.toggle('is-loading', isRunning)
+      previewPanel.classList.toggle('is-loading', isRunning)
+      outputLoading.hidden = !isRunning
+      previewLoading.hidden = !isRunning
+      cancelButton.hidden = !isRunning
+      cancelButton.disabled = !isRunning || isCancelling
+      cancelButton.classList.toggle('is-loading', isCancelling)
+      cancelButton.querySelector('.button-label').textContent = isCancelling ? 'Membatalkan...' : 'Cancel'
+    }
+
+    function renderOutputs(outputs = []) {
+      outputCounter.textContent = `${outputs.length} file`
+      outputList.innerHTML = ''
+
+      if (!outputs.length) {
+        outputList.hidden = true
+        outputEmpty.hidden = false
+        return
+      }
+
+      outputEmpty.hidden = true
+      outputList.hidden = false
+
+      outputs.forEach((output) => {
+        const item = document.createElement('a')
+        item.href = `/?file=${encodeURIComponent(output.name)}`
+        item.dataset.fileName = output.name
+        item.className = `output-card ${selectedFile === output.name ? 'active' : ''} ${output.is_running ? 'running' : ''}`
+        item.innerHTML = `
+          <div>
+            <strong>${escapeHtml(output.name)}</strong>
+            <span>${escapeHtml(output.modified_at)}</span>
+          </div>
+          <div class="output-meta">
+            <span>${Number(output.rows || 0)} rows</span>
+            <span>${Number(output.size_kb || 0)} KB</span>
+            <span class="format-pill">${escapeHtml(output.format || '')}</span>
+          </div>
+        `
+        outputList.appendChild(item)
+      })
+    }
+
+    function renderPreview(rows = []) {
+      previewList.innerHTML = ''
+
+      if (!rows.length) {
+        previewList.hidden = true
+        previewEmpty.hidden = false
+        return
+      }
+
+      previewEmpty.hidden = true
+      previewList.hidden = false
+
+      rows.forEach((row, index) => {
+        const article = document.createElement('article')
+        article.className = 'preview-card new-card'
+        article.style.animationDelay = `${Math.min(index, 8) * 40}ms`
+        const url = row.url || '-'
+        const content = row.content || ''
+        article.innerHTML = `
+          <a href="${escapeHtml(url)}" target="_blank" rel="noreferrer">${escapeHtml(url)}</a>
+          <p>${escapeHtml(content)}</p>
+        `
+        previewList.appendChild(article)
+      })
+    }
+
+    function updatePreviewActions(rawUrl, downloadUrl) {
+      if (!rawUrl || !downloadUrl) {
+        previewActions.hidden = true
+        return
+      }
+
+      previewActions.hidden = false
+      rawLink.href = rawUrl
+      downloadLink.href = downloadUrl
+    }
+
+    async function pollStatus(jobId) {
+      try {
+        const response = await fetch(`/crawl/status/${jobId}`, {
+          headers: { 'Accept': 'application/json' },
+        })
+        const data = await response.json()
+
+        if (!response.ok || !data.ok) {
+          throw new Error(data.message || 'Gagal mengambil status crawler.')
+        }
+
+        selectedFile = data.selected_file
+        previewTitle.textContent = data.selected_file
+        previewStatus.textContent = data.message
+        renderOutputs(data.outputs)
+        renderPreview(data.preview_rows)
+        updatePreviewActions(data.raw_url, data.download_url)
+
+        if (data.status === 'running' || data.status === 'cancelling') {
+          setRunningState(true, data.status === 'cancelling')
+          pollTimer = window.setTimeout(() => pollStatus(jobId), 1000)
+          return
+        }
+
+        setRunningState(false)
+        activeJobId = ''
+        if (data.status === 'cancelled') {
+          showToast(data.message, 'warning')
+        } else if (data.is_success) {
+          showToast(data.message, 'success')
+        } else {
+          showToast(data.message, 'error')
+        }
+      } catch (error) {
+        setRunningState(false)
+        activeJobId = ''
+        showToast(error.message || 'Terjadi error saat membaca progress crawler.', 'error')
+      }
+    }
+
+    crawlerForm.addEventListener('submit', async (event) => {
+      event.preventDefault()
+
+      window.clearTimeout(pollTimer)
+      setOutputExtension()
+      setRunningState(true)
+      previewTitle.textContent = 'Menjalankan crawler...'
+      previewStatus.textContent = 'Menyiapkan proses crawler dan file output.'
+      renderPreview([])
+      updatePreviewActions('', '')
+
+      try {
+        const formData = new FormData(crawlerForm)
+        const response = await fetch(crawlerForm.dataset.startUrl, {
+          method: 'POST',
+          body: formData,
+          headers: { 'Accept': 'application/json' },
+        })
+        const data = await response.json()
+
+        if (!response.ok || !data.ok) {
+          throw new Error(data.message || 'Crawler gagal dimulai.')
+        }
+
+        activeJobId = data.job_id
+        selectedFile = data.selected_file
+        previewTitle.textContent = selectedFile
+        previewStatus.textContent = 'Crawler sedang berjalan... menunggu halaman pertama masuk.'
+        renderOutputs(data.outputs)
+        pollStatus(activeJobId)
+      } catch (error) {
+        setRunningState(false)
+        showToast(error.message || 'Crawler gagal dimulai.', 'error')
+      }
+    })
+
+    cancelButton.addEventListener('click', async () => {
+      if (!activeJobId) {
+        return
+      }
+
+      setRunningState(true, true)
+      previewStatus.textContent = 'Mengirim permintaan cancel crawler...'
+
+      try {
+        const cancelUrl = crawlerForm.dataset.cancelUrlTemplate.replace('__JOB_ID__', activeJobId)
+        const response = await fetch(cancelUrl, {
+          method: 'POST',
+          headers: { 'Accept': 'application/json' },
+        })
+        const data = await response.json()
+
+        if (!response.ok || !data.ok) {
+          throw new Error(data.message || 'Gagal membatalkan crawler.')
+        }
+
+        showToast(data.message, 'warning')
+        pollStatus(activeJobId)
+      } catch (error) {
+        setRunningState(true, false)
+        showToast(error.message || 'Gagal membatalkan crawler.', 'error')
+      }
+    })
+
+    outputFormat.addEventListener('change', setOutputExtension)
+    outputName.addEventListener('blur', setOutputExtension)
+    setOutputExtension()
+
+    if (activeJobId) {
+      setRunningState(true)
+      pollStatus(activeJobId)
+    }
+  </script>
+</body>
+</html>

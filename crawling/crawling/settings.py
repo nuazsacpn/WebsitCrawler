@@ -64,9 +64,9 @@ DOWNLOAD_DELAY = 1
 
 # Configure item pipelines
 # See https://docs.scrapy.org/en/latest/topics/item-pipeline.html
-#ITEM_PIPELINES = {
-#    "crawling.pipelines.CrawlingPipeline": 300,
-#}
+ITEM_PIPELINES = {
+    "crawling.pipelines.MultiFormatWriterPipeline": 300,
+}
 
 # Enable and configure the AutoThrottle extension (disabled by default)
 # See https://docs.scrapy.org/en/latest/topics/autothrottle.html
@@ -109,11 +109,7 @@ ALLOWED_DOMAINS = ['bprnaribi.co.id']
 # Start URLs for the spider
 START_URLS = ['https://www.bprnaribi.co.id/']
 
-# Feed export settings
-FEEDS = {
-	'../output/data_web_naribi.jsonl': {
-		'format': 'jsonlines',
-		'encoding': 'utf8',
-		'overwrite': True,
-	}
-}
+# Feed export settings.
+# UI realtime output is handled by JsonLinesWriterPipeline.
+# You can still use Scrapy's -O flag manually from CLI when needed.
+FEEDS = {}
